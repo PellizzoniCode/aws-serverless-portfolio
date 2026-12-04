@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portfolio</title>
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <!-- Navbar using Bootstrap -->
+    <nav class="navbar navbar-expand-lg navbar-light bg-light">
+        <div class="container-fluid justify-content-center">
+            <!-- Toggler/collapsible Button -->
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <!-- Collapsible content -->
+            <div class="collapse navbar-collapse justify-content-center" id="navbarNav">
+                <ul class="navbar-nav w-100 justify-content-evenly text-center">
+                    <li class="nav-item">
+                        <a class="nav-link" href="index.html">Home</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="blog.html">Portfolio</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="aws.html">AWS News</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="certs.html">My Certifications</a>
+                    </li>
+                    <li class="nav-item">
+                        <!-- Dark mode button with correct ID -->
+                        <button id="dark-mode-toggle" class="btn btn-primary navbar-darkmode">🌙</button>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="shadcn-main">
+        <!-- One Unified Content Box -->
+        <div class="content-box">
+            <section class="intro-section">
+                <h1 class="shadcn-heading">Projects &amp; Posts &#128187;</h1>
+                <p class="shadcn-text">Write-ups of what I build on AWS: the problem, the architecture and what I learned along the way.</p>
+                <br>
+                <p class="shadcn-text">This page is a small project in itself. To publish a post, I upload a text file to an S3 bucket. An S3 event triggers a Lambda function that turns it into HTML, and this page loads the posts through API Gateway. No CMS, no database, and no need to touch this page's code.</p>
+            </section>
+            
+            <!-- Blog Posts Section -->
+            <section id="blog-posts" class="my-4">
+                <h2 class="shadcn-heading">Posts &#128214;</h2>
+                <div id="posts-container" class="shadcn-text">
+                    <!-- Blog posts will be injected here by JavaScript -->
+                    <!-- Placeholder content for posts -->
+                    <p>Loading posts...</p>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- Bootstrap JS (for the collapse functionality) -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="config.js"></script>
+    <script src="script.js"></script>
+    <script src="blog.js"></script>
+    <script src="index.js"></script>
+    <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.16.0/umd/popper.min.js"></script>
+    <script src="https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js"></script>
+</body>
+
+</html>

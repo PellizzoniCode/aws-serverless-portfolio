@@ -1,0 +1,7 @@
+# Local deploy settings (email, hosted zone): never commit
+config.env
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/

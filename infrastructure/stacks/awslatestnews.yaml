@@ -1,0 +1,233 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  AWS Latest News microservice.
+  - FetchNews runs daily (EventBridge) and saves the 10 latest posts of the
+    AWS News Blog RSS feed into DynamoDB. It uses only the Python standard
+    library, so there is no third-party Lambda layer to maintain.
+  - GetNews (GET /update on the shared HTTP API) returns the 10 most recent items.
+
+Parameters:
+  FeedUrl:
+    Type: String
+    Default: https://aws.amazon.com/blogs/aws/feed/
+  ScheduleExpression:
+    Description: When FetchNews runs (UTC)
+    Type: String
+    Default: cron(0 9 * * ? *)
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+
+Resources:
+  NewsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: Date
+          AttributeType: S
+        - AttributeName: Title
+          AttributeType: S
+      KeySchema:
+        - AttributeName: Date
+          KeyType: HASH
+        - AttributeName: Title
+          KeyType: RANGE
+
+  # ---------- FetchNews: RSS -> DynamoDB (daily) ----------
+  FetchNewsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: !Ref LogRetentionDays
+
+  FetchNewsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: FetchNewsPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: WriteNews
+                Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !GetAtt NewsTable.Arn
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt FetchNewsLogGroup.Arn
+
+  FetchNewsFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Saves the latest AWS News Blog posts to DynamoDB
+      Runtime: python3.13
+      Handler: index.lambda_handler
+      Role: !GetAtt FetchNewsRole.Arn
+      MemorySize: 128
+      Timeout: 30
+      LoggingConfig:
+        LogGroup: !Ref FetchNewsLogGroup
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref NewsTable
+          FEED_URL: !Ref FeedUrl
+      Code:
+        ZipFile: |
+          import email.utils
+          import html
+          import logging
+          import os
+          import re
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          import boto3
+
+          logger = logging.getLogger()
+          logger.setLevel(logging.INFO)
+
+          table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+
+          def to_plain_text(fragment, limit=400):
+              text = html.unescape(re.sub(r"<[^>]+>", " ", fragment or ""))
+              text = " ".join(text.split())
+              return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "..."
+
+          def lambda_handler(event, context):
+              request = urllib.request.Request(
+                  os.environ["FEED_URL"], headers={"User-Agent": "portfolio-news-reader/1.0"}
+              )
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  channel = ET.fromstring(response.read())
+
+              saved = 0
+              for item in channel.findall("./channel/item")[:10]:
+                  pub_date = item.findtext("pubDate")
+                  title = (item.findtext("title") or "").strip()
+                  if not pub_date or not title:
+                      continue
+                  table.put_item(
+                      Item={
+                          "Date": email.utils.parsedate_to_datetime(pub_date).strftime("%Y%m%d"),
+                          "Title": title,
+                          "Summary": to_plain_text(item.findtext("description")),
+                          "Link": (item.findtext("link") or "").strip(),
+                      }
+                  )
+                  saved += 1
+
+              logger.info(f"Saved {saved} news items")
+              return {"saved": saved}
+
+  DailySchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Refreshes the AWS news table every day
+      ScheduleExpression: !Ref ScheduleExpression
+      State: ENABLED
+      Targets:
+        - Id: FetchNews
+          Arn: !GetAtt FetchNewsFunction.Arn
+
+  DailyScheduleInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FetchNewsFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt DailySchedule.Arn
+
+  # ---------- GetNews: API -> 10 latest items ----------
+  GetNewsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: !Ref LogRetentionDays
+
+  GetNewsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: GetNewsPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadNews
+                Effect: Allow
+                Action: dynamodb:Scan
+                Resource: !GetAtt NewsTable.Arn
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt GetNewsLogGroup.Arn
+
+  GetNewsFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Returns the 10 most recent AWS news items
+      Runtime: python3.13
+      Handler: index.lambda_handler
+      Role: !GetAtt GetNewsRole.Arn
+      MemorySize: 128
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref GetNewsLogGroup
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref NewsTable
+      Code:
+        ZipFile: |
+          import json
+          import logging
+          import os
+
+          import boto3
+
+          logger = logging.getLogger()
+          logger.setLevel(logging.INFO)
+
+          table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+
+          def lambda_handler(event, context):
+              try:
+                  # Read the whole (small) table, then sort. The original code used
+                  # scan(Limit=10), which returns 10 *arbitrary* items, not the newest.
+                  items, kwargs = [], {}
+                  while True:
+                      page = table.scan(**kwargs)
+                      items += page["Items"]
+                      if "LastEvaluatedKey" not in page:
+                          break
+                      kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+                  latest = sorted(items, key=lambda i: i["Date"], reverse=True)[:10]
+                  return {"statusCode": 200, "body": json.dumps(latest)}
+              except Exception:
+                  logger.exception("Error reading news table")
+                  return {"statusCode": 500, "body": json.dumps("Error reading news")}
+
+Outputs:
+  FunctionArn:
+    Description: GetNews function (used by GET /update)
+    Value: !GetAtt GetNewsFunction.Arn
+  FetchNewsFunctionName:
+    Description: Invoke once after the first deploy to populate the table
+    Value: !Ref FetchNewsFunction

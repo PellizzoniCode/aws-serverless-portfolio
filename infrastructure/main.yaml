@@ -1,0 +1,155 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Portfolio Website - Stage 2 (Serverless). Root stack.
+  Order: certificate -> microservices (Lambdas) -> HTTP API -> website.
+  Nested templates are local files: deploy with deploy.sh, which runs
+  "aws cloudformation package" to upload them before "deploy".
+
+Metadata:
+  cfn-lint:
+    config:
+      # Local TemplateURLs are intentional: "aws cloudformation package" uploads them
+      ignore_checks: [W3002]
+
+Parameters:
+  ProjectName:
+    Description: Short lowercase name, used in bucket names
+    Type: String
+    Default: portfolio
+    AllowedPattern: "^[a-z0-9-]{3,20}$"
+  HostedZoneId:
+    Description: Route 53 hosted zone of the root domain
+    Type: AWS::Route53::HostedZone::Id
+  SiteDomainName:
+    Description: Domain of the website
+    Type: String
+    Default: blog.sample-domain.com
+  ApiDomainName:
+    Description: Domain of the HTTP API
+    Type: String
+    Default: api.sample-domain.com
+  CertificateArn:
+    Description: >
+      Optional. ISSUED ACM certificate in us-east-1 covering BOTH domains.
+      Leave empty to create one (DNS validated automatically in the hosted zone).
+    Type: String
+    Default: ""
+  ContactEmail:
+    Description: Email that receives the contact form (confirm the SNS subscription email)
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+  ExtraCorsOrigins:
+    Description: Extra CORS origins, comma separated (local testing)
+    Type: String
+    Default: http://localhost:8000
+  PriceClass:
+    Type: String
+    Default: PriceClass_100
+    AllowedValues: [PriceClass_100, PriceClass_200, PriceClass_All]
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+
+Rules:
+  OnlyUsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref AWS::Region, us-east-1]
+        AssertDescription: Deploy in us-east-1 (CloudFront requires the ACM certificate there).
+
+Conditions:
+  CreateCertificate: !Equals [!Ref CertificateArn, ""]
+
+Resources:
+  # One certificate for blog.<domain> and api.<domain>, validated via Route 53
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: CreateCertificate
+    Properties:
+      DomainName: !Ref SiteDomainName
+      SubjectAlternativeNames:
+        - !Ref ApiDomainName
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref SiteDomainName
+          HostedZoneId: !Ref HostedZoneId
+        - DomainName: !Ref ApiDomainName
+          HostedZoneId: !Ref HostedZoneId
+
+  # ---------- 1. Microservices ----------
+  ViewCounterStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./stacks/viewcounter.yaml
+      Parameters:
+        LogRetentionDays: !Ref LogRetentionDays
+
+  ContactFormStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./stacks/contactform.yaml
+      Parameters:
+        ContactEmail: !Ref ContactEmail
+        LogRetentionDays: !Ref LogRetentionDays
+
+  BlogStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./stacks/blog.yaml
+      Parameters:
+        UploadBucketName: !Sub "${ProjectName}-blog-uploads-${AWS::AccountId}"
+        LogRetentionDays: !Ref LogRetentionDays
+
+  NewsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./stacks/awslatestnews.yaml
+      Parameters:
+        LogRetentionDays: !Ref LogRetentionDays
+
+  # ---------- 2. HTTP API (needs the Lambdas) ----------
+  ApiStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./stacks/api.yaml
+      Parameters:
+        ApiDomainName: !Ref ApiDomainName
+        HostedZoneId: !Ref HostedZoneId
+        CertificateArn: !If [CreateCertificate, !Ref Certificate, !Ref CertificateArn]
+        AllowedOrigins: !Sub "https://${SiteDomainName},${ExtraCorsOrigins}"
+        ViewCounterFunctionArn: !GetAtt ViewCounterStack.Outputs.FunctionArn
+        ContactFormFunctionArn: !GetAtt ContactFormStack.Outputs.FunctionArn
+        FetchPostsFunctionArn: !GetAtt BlogStack.Outputs.FunctionArn
+        NewsFunctionArn: !GetAtt NewsStack.Outputs.FunctionArn
+
+  # ---------- 3. Static website ----------
+  WebsiteStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./stacks/website.yaml
+      Parameters:
+        DomainName: !Ref SiteDomainName
+        HostedZoneId: !Ref HostedZoneId
+        CertificateArn: !If [CreateCertificate, !Ref Certificate, !Ref CertificateArn]
+        PriceClass: !Ref PriceClass
+
+Outputs:
+  WebsiteUrl:
+    Value: !GetAtt WebsiteStack.Outputs.WebsiteUrl
+  ApiUrl:
+    Description: Written into website/config.js by deploy.sh
+    Value: !GetAtt ApiStack.Outputs.ApiUrl
+  ApiDefaultEndpoint:
+    Value: !GetAtt ApiStack.Outputs.ApiDefaultEndpoint
+  WebsiteBucketName:
+    Value: !GetAtt WebsiteStack.Outputs.WebsiteBucketName
+  DistributionId:
+    Value: !GetAtt WebsiteStack.Outputs.DistributionId
+  DistributionDomainName:
+    Value: !GetAtt WebsiteStack.Outputs.DistributionDomainName
+  BlogUploadBucketName:
+    Description: Upload .txt files here to publish a blog post
+    Value: !GetAtt BlogStack.Outputs.UploadBucketName
+  FetchNewsFunctionName:
+    Description: Invoked once by deploy.sh to populate the news table
+    Value: !GetAtt NewsStack.Outputs.FetchNewsFunctionName

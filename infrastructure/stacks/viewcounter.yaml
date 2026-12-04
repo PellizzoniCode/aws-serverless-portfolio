@@ -1,0 +1,100 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  View Counter microservice. Increments a counter in DynamoDB on every page load
+  and returns the new value. Exposed through the shared HTTP API (GET /counter).
+
+Parameters:
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+
+Resources:
+  ViewCounterTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PostID
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PostID
+          KeyType: HASH
+
+  ViewCounterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: !Ref LogRetentionDays
+
+  ViewCounterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ViewCounterPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: UpdateCounter
+                Effect: Allow
+                Action:
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt ViewCounterTable.Arn
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ViewCounterLogGroup.Arn
+
+  ViewCounterFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Increments and returns the website view count
+      Runtime: python3.13
+      Handler: index.lambda_handler
+      Role: !GetAtt ViewCounterRole.Arn
+      MemorySize: 128
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref ViewCounterLogGroup
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ViewCounterTable
+      Code:
+        ZipFile: |
+          import json
+          import logging
+          import os
+
+          import boto3
+
+          logger = logging.getLogger()
+          logger.setLevel(logging.INFO)
+
+          table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+
+          def lambda_handler(event, context):
+              try:
+                  response = table.update_item(
+                      Key={"PostID": "default_post_id"},
+                      UpdateExpression="ADD ViewCount :inc",
+                      ExpressionAttributeValues={":inc": 1},
+                      ReturnValues="UPDATED_NEW",
+                  )
+                  count = int(response["Attributes"]["ViewCount"])
+                  return {"statusCode": 200, "body": json.dumps({"ViewCount": count})}
+              except Exception:
+                  logger.exception("Error updating view count")
+                  return {"statusCode": 500, "body": json.dumps({"Error": "Error updating view count"})}
+
+Outputs:
+  FunctionArn:
+    Value: !GetAtt ViewCounterFunction.Arn
+  TableName:
+    Value: !Ref ViewCounterTable

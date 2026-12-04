@@ -1,0 +1,118 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Contact Form microservice. Receives the form (POST /form on the shared HTTP API)
+  and publishes it to an SNS topic that emails the site owner.
+
+Parameters:
+  ContactEmail:
+    Description: Email that receives the contact form messages (confirm the SNS subscription)
+    Type: String
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+
+Resources:
+  ContactFormTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Portfolio contact form
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref ContactEmail
+
+  ContactFormLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: !Ref LogRetentionDays
+
+  ContactFormRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ContactFormPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PublishToTopic
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref ContactFormTopic
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ContactFormLogGroup.Arn
+
+  ContactFormFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Publishes contact form submissions to SNS
+      Runtime: python3.13
+      Handler: index.lambda_handler
+      Role: !GetAtt ContactFormRole.Arn
+      MemorySize: 128
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref ContactFormLogGroup
+      Environment:
+        Variables:
+          TOPIC_ARN: !Ref ContactFormTopic
+      Code:
+        ZipFile: |
+          import json
+          import logging
+          import os
+
+          import boto3
+
+          logger = logging.getLogger()
+          logger.setLevel(logging.INFO)
+
+          sns = boto3.client("sns")
+          MAX_LEN = {"name": 100, "email": 200, "message": 5000}
+
+          def reply(status, text):
+              return {"statusCode": status, "body": json.dumps(text)}
+
+          def lambda_handler(event, context):
+              try:
+                  form = json.loads(event.get("body") or "{}")
+              except json.JSONDecodeError:
+                  return reply(400, "Invalid JSON body.")
+
+              fields = {k: str(form.get(k, "")).strip()[:limit] for k, limit in MAX_LEN.items()}
+              if not all(fields.values()):
+                  return reply(400, "name, email and message are required.")
+
+              message = (
+                  "New contact form submission:\n"
+                  f"Name: {fields['name']}\n"
+                  f"Email: {fields['email']}\n"
+                  f"Message: {fields['message']}"
+              )
+              try:
+                  sns.publish(
+                      TopicArn=os.environ["TOPIC_ARN"],
+                      Subject="New Contact Form Submission",
+                      Message=message,
+                  )
+              except Exception:
+                  logger.exception("Error publishing to SNS")
+                  return reply(500, "Error processing your submission.")
+
+              logger.info("Contact form published to SNS")
+              return reply(200, "Thank you for your submission!")
+
+Outputs:
+  FunctionArn:
+    Value: !GetAtt ContactFormFunction.Arn
+  TopicArn:
+    Value: !Ref ContactFormTopic

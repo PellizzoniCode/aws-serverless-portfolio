@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AWS Latest News</title>
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <!-- Navbar using Bootstrap -->
+    <nav class="navbar navbar-expand-lg navbar-light bg-light">
+        <div class="container-fluid justify-content-center">
+            <!-- Toggler/collapsible Button -->
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <!-- Collapsible content -->
+            <div class="collapse navbar-collapse justify-content-center" id="navbarNav">
+                <ul class="navbar-nav w-100 justify-content-evenly text-center">
+                    <li class="nav-item">
+                        <a class="nav-link" href="index.html">Home</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="blog.html">Portfolio</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="aws.html">AWS News</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="certs.html">My Certifications</a>
+                    </li>
+                    <li class="nav-item">
+                        <!-- Dark mode button with correct ID -->
+                        <button id="dark-mode-toggle" class="btn btn-primary navbar-darkmode">🌙</button>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="shadcn-main">
+        <!-- One Unified Content Box -->
+        <div class="content-box">
+            <section class="intro-section">
+                <h1 class="shadcn-heading">AWS Latest News &#128240;</h1>
+                <p class="shadcn-text">The 10 most recent posts from the AWS News Blog, refreshed every day: new services, features and announcements.</p>
+                <br>
+                <p class="shadcn-text">Behind the scenes, an Amazon EventBridge schedule runs a Lambda function once a day that reads the blog's RSS feed and stores the latest posts in DynamoDB. When you open this page, another function serves them through API Gateway, so you never wait for the feed.</p>
+            </section>
+            
+            <!-- AWS News Section -->
+            <section id="news-posts" class="my-4">
+                <div id="posts-container" class="shadcn-text">
+                    <!-- AWS news posts will be injected here by JavaScript -->
+                    <!-- Placeholder content for news posts -->
+                </div>
+            </section>
+        </div>
+    </main>
+     
+
+
+
+    <!-- Bootstrap JS (for the collapse functionality) -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="config.js"></script>
+    <script src="script.js"></script>
+    <script src="aws.js"></script>
+    <script src="index.js"></script>
+    <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.16.0/umd/popper.min.js"></script>
+    <script src="https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js"></script>
+</body>
+
+
+</html>

@@ -1,0 +1,193 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Single HTTP API in front of all microservices, with a custom domain.
+    GET  /counter -> View Counter
+    POST /form    -> Contact Form
+    GET  /blog    -> Blog (FetchPosts)
+    GET  /update  -> AWS Latest News (GetNews)
+  CORS is handled by API Gateway and restricted to the website origin(s).
+
+Parameters:
+  ApiDomainName:
+    Description: Custom domain for the API (e.g. api.example.com)
+    Type: String
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+  CertificateArn:
+    Description: ACM certificate in this region covering ApiDomainName
+    Type: String
+  AllowedOrigins:
+    Description: Origins allowed by CORS (e.g. https://blog.example.com)
+    Type: CommaDelimitedList
+  ViewCounterFunctionArn:
+    Type: String
+  ContactFormFunctionArn:
+    Type: String
+  FetchPostsFunctionArn:
+    Type: String
+  NewsFunctionArn:
+    Type: String
+  ThrottlingRateLimit:
+    Description: Steady-state requests per second for the whole API (protects cost and SNS from spam)
+    Type: Number
+    Default: 10
+  ThrottlingBurstLimit:
+    Type: Number
+    Default: 20
+
+Resources:
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "${AWS::StackName}-http-api"
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type]
+        MaxAge: 3600
+
+  DefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ThrottlingRateLimit
+        ThrottlingBurstLimit: !Ref ThrottlingBurstLimit
+
+  # ---------- GET /counter ----------
+  ViewCounterIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Ref ViewCounterFunctionArn
+      PayloadFormatVersion: "2.0"
+
+  ViewCounterRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /counter
+      Target: !Sub "integrations/${ViewCounterIntegration}"
+
+  ViewCounterPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ViewCounterFunctionArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/GET/counter"
+
+  # ---------- POST /form ----------
+  ContactFormIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Ref ContactFormFunctionArn
+      PayloadFormatVersion: "2.0"
+
+  ContactFormRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: POST /form
+      Target: !Sub "integrations/${ContactFormIntegration}"
+
+  ContactFormPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ContactFormFunctionArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/POST/form"
+
+  # ---------- GET /blog ----------
+  FetchPostsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Ref FetchPostsFunctionArn
+      PayloadFormatVersion: "2.0"
+
+  FetchPostsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /blog
+      Target: !Sub "integrations/${FetchPostsIntegration}"
+
+  FetchPostsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FetchPostsFunctionArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/GET/blog"
+
+  # ---------- GET /update ----------
+  NewsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Ref NewsFunctionArn
+      PayloadFormatVersion: "2.0"
+
+  NewsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /update
+      Target: !Sub "integrations/${NewsIntegration}"
+
+  NewsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref NewsFunctionArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/GET/update"
+
+  # ---------- Custom domain: https://api.<domain> ----------
+  ApiCustomDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Ref ApiDomainName
+      DomainNameConfigurations:
+        - CertificateArn: !Ref CertificateArn
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+
+  ApiMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    DependsOn: DefaultStage
+    Properties:
+      ApiId: !Ref HttpApi
+      DomainName: !Ref ApiCustomDomain
+      Stage: $default
+
+  ApiDnsRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref ApiDomainName
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt ApiCustomDomain.RegionalDomainName
+        HostedZoneId: !GetAtt ApiCustomDomain.RegionalHostedZoneId
+        EvaluateTargetHealth: false
+
+Outputs:
+  ApiId:
+    Value: !Ref HttpApi
+  ApiDefaultEndpoint:
+    Description: execute-api URL (works before the custom domain DNS propagates)
+    Value: !GetAtt HttpApi.ApiEndpoint
+  ApiUrl:
+    Description: Base URL used by the website
+    Value: !Sub "https://${ApiDomainName}"
