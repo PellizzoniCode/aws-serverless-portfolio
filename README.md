@@ -90,4 +90,4 @@ The website bucket is versioned, so empty old versions too (in the console, use 
 
 ## Background
 
-This started as a hands-on learning project. The microservices were first deployed from starter CloudFormation templates and then rewritten for this version.
+The server-based architecture comes from a capstone challenge in the [Cloud Mastery Bootcamp](https://digitalcloud.training/cloud-mastery-bootcamp/) by Digital Cloud Training. The microservices were first deployed from the course's starter CloudFormation templates. The serverless redesign, the CloudFormation templates in this repository and the cost analysis are my own take on it.
