@@ -89,6 +89,29 @@ if [[ "$SITE_ONLY" == false ]]; then
   [[ -n "$HOSTED_ZONE_ID" && -n "$CONTACT_EMAIL" ]] \
     || fail "HOSTED_ZONE_ID and CONTACT_EMAIL are required (or use --site-only)"
 
+  # A given certificate must be ISSUED and cover both domains (exact name or wildcard)
+  if [[ -n "$CERTIFICATE_ARN" ]]; then
+    cert_status="$(aws acm describe-certificate --region us-east-1 --certificate-arn "$CERTIFICATE_ARN" \
+      --query 'Certificate.Status' --output text)" || fail "cannot read certificate $CERTIFICATE_ARN"
+    [[ "$cert_status" == ISSUED ]] || fail "certificate $CERTIFICATE_ARN is $cert_status (must be ISSUED)"
+    cert_names=" $(aws acm describe-certificate --region us-east-1 --certificate-arn "$CERTIFICATE_ARN" \
+      --query 'Certificate.SubjectAlternativeNames' --output text | tr '\t' ' ') "
+    for domain in "$SITE_DOMAIN_NAME" "$API_DOMAIN_NAME"; do
+      [[ "$cert_names" == *" $domain "* || "$cert_names" == *" *.${domain#*.} "* ]] \
+        || fail "certificate $CERTIFICATE_ARN does not cover $domain (it covers:$cert_names). Use one that covers both domains, or leave CERTIFICATE_ARN empty to let the stack create it"
+    done
+  fi
+
+  # A failed first deploy leaves the stack in ROLLBACK_COMPLETE, which can't be updated, only deleted.
+  # In that state it holds no resources, so deleting it is safe.
+  stack_status="$(aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK_NAME" \
+    --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
+  if [[ "$stack_status" == ROLLBACK_COMPLETE ]]; then
+    log "Stack $STACK_NAME is in ROLLBACK_COMPLETE (previous first deploy failed). Deleting it before retrying"
+    aws cloudformation delete-stack --region "$REGION" --stack-name "$STACK_NAME"
+    aws cloudformation wait stack-delete-complete --region "$REGION" --stack-name "$STACK_NAME"
+  fi
+
   account_id="$(aws sts get-caller-identity --query Account --output text)"
   artifacts_bucket="$PROJECT_NAME-cfn-artifacts-$account_id"
 
@@ -118,13 +141,28 @@ if [[ "$SITE_ONLY" == false ]]; then
   )
   [[ -n "$CERTIFICATE_ARN" ]] && params+=("CertificateArn=$CERTIFICATE_ARN")
 
+  # Prints the reasons of failed resources in the stack and its nested stacks
+  show_failures() {
+    local stack="$1" filter="StackEvents[?ends_with(ResourceStatus,'FAILED') && ResourceStatusReason!='Resource creation cancelled'"
+    aws cloudformation describe-stack-events --region "$REGION" --stack-name "$stack" --max-items 100 \
+      --query "$filter].[LogicalResourceId,ResourceStatusReason]" --output text 2>/dev/null \
+      | grep -vE 'Embedded stack|The following resource\(s\) failed' | sed 's/^/  /' >&2 || true
+    aws cloudformation describe-stack-events --region "$REGION" --stack-name "$stack" --max-items 100 \
+      --query "$filter && ResourceType=='AWS::CloudFormation::Stack' && PhysicalResourceId!=StackId].PhysicalResourceId" --output text 2>/dev/null \
+      | tr '\t' '\n' | grep '^arn:' | sort -u | while read -r nested; do show_failures "$nested"; done
+  }
+
   log "Deploying stack $STACK_NAME (first run takes ~10-20 min: CloudFront + certificate)"
-  aws cloudformation deploy --region "$REGION" \
+  if ! aws cloudformation deploy --region "$REGION" \
     --template-file "$(native_path "$work_dir/packaged.yaml")" \
     --stack-name "$STACK_NAME" \
     --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND \
     --no-fail-on-empty-changeset \
-    --parameter-overrides "${params[@]}"
+    --parameter-overrides "${params[@]}"; then
+    printf '\nFailed resources:\n' >&2
+    show_failures "$STACK_NAME"
+    fail "deploy of stack $STACK_NAME failed (see the reasons above)"
+  fi
 fi
 
 # ---------- 2. Stack outputs ----------
